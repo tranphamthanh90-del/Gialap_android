@@ -1,0 +1,2092 @@
+name: Build MultiROM VM APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate full Android project files
+        run: |
+          mkdir -p app/src/main/java/com/tranphamthanh/multiromvm
+          mkdir -p app/src/main/res/drawable
+
+          cat <<'SETTINGS_EOF' > settings.gradle.kts
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "MultiROMVM"
+          include(":app")
+          SETTINGS_EOF
+
+          cat <<'ROOT_BUILD_EOF' > build.gradle.kts
+          plugins {
+              id("com.android.application") version "8.2.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.22" apply false
+          }
+          ROOT_BUILD_EOF
+
+          cat <<'GRADLE_PROPS_EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          GRADLE_PROPS_EOF
+
+          cat <<'APP_BUILD_EOF' > app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.tranphamthanh.multiromvm"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.tranphamthanh.multiromvm"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  debug {
+                      isMinifyEnabled = false
+                  }
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+
+              composeOptions {
+                  kotlinCompilerExtensionVersion = "1.5.10"
+              }
+
+              packaging {
+                  resources {
+                      excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                  }
+              }
+          }
+
+          dependencies {
+              val composeBom = platform("androidx.compose:compose-bom:2024.02.00")
+              implementation(composeBom)
+              implementation("androidx.core:core-ktx:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
+              implementation("androidx.activity:activity-compose:1.8.2")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
+          }
+          APP_BUILD_EOF
+
+          cat <<'MANIFEST_EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <queries>
+                  <package android:name="com.termux" />
+                  <package android:name="moe.shizuku.privileged.api" />
+              </queries>
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="MultiROM VM"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+
+          </manifest>
+          MANIFEST_EOF
+
+          cat <<'ICON_EOF' > app/src/main/res/drawable/ic_launcher.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#1A1D24"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#D97745"
+                  android:pathData="M26,34 L54,20 L82,34 L54,48 Z" />
+              <path
+                  android:fillColor="#FF9E64"
+                  android:pathData="M26,52 L54,66 L82,52 L82,60 L54,74 L26,60 Z" />
+              <path
+                  android:fillColor="#38BDF8"
+                  android:pathData="M26,68 L54,82 L82,68 L82,76 L54,90 L26,76 Z" />
+          </vector>
+          ICON_EOF
+
+          cat <<'MAIN_KT_EOF' > app/src/main/java/com/tranphamthanh/multiromvm/MainActivity.kt
+          package com.tranphamthanh.multiromvm
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.os.StatFs
+          import android.provider.OpenableColumns
+          import android.widget.Toast
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.BackHandler
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.compose.setContent
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.foundation.BorderStroke
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.LazyRow
+          import androidx.compose.foundation.lazy.grid.GridCells
+          import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+          import androidx.compose.foundation.lazy.grid.items
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.rounded.Add
+          import androidx.compose.material.icons.rounded.AirplanemodeActive
+          import androidx.compose.material.icons.rounded.ArrowBack
+          import androidx.compose.material.icons.rounded.BatteryChargingFull
+          import androidx.compose.material.icons.rounded.Bluetooth
+          import androidx.compose.material.icons.rounded.BrightnessHigh
+          import androidx.compose.material.icons.rounded.Call
+          import androidx.compose.material.icons.rounded.CameraAlt
+          import androidx.compose.material.icons.rounded.CheckCircle
+          import androidx.compose.material.icons.rounded.Close
+          import androidx.compose.material.icons.rounded.ContentCopy
+          import androidx.compose.material.icons.rounded.DarkMode
+          import androidx.compose.material.icons.rounded.Delete
+          import androidx.compose.material.icons.rounded.Description
+          import androidx.compose.material.icons.rounded.FlashlightOn
+          import androidx.compose.material.icons.rounded.Folder
+          import androidx.compose.material.icons.rounded.FolderOpen
+          import androidx.compose.material.icons.rounded.Home
+          import androidx.compose.material.icons.rounded.Info
+          import androidx.compose.material.icons.rounded.Language
+          import androidx.compose.material.icons.rounded.Layers
+          import androidx.compose.material.icons.rounded.LocationOn
+          import androidx.compose.material.icons.rounded.Memory
+          import androidx.compose.material.icons.rounded.Message
+          import androidx.compose.material.icons.rounded.PhoneAndroid
+          import androidx.compose.material.icons.rounded.PlayArrow
+          import androidx.compose.material.icons.rounded.PowerSettingsNew
+          import androidx.compose.material.icons.rounded.Settings
+          import androidx.compose.material.icons.rounded.SignalCellularAlt
+          import androidx.compose.material.icons.rounded.Speed
+          import androidx.compose.material.icons.rounded.SystemUpdate
+          import androidx.compose.material.icons.rounded.VolumeUp
+          import androidx.compose.material.icons.rounded.Warning
+          import androidx.compose.material.icons.rounded.Wifi
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.ButtonDefaults
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.FilterChip
+          import androidx.compose.material3.FloatingActionButton
+          import androidx.compose.material3.HorizontalDivider
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.LinearProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.NavigationBar
+          import androidx.compose.material3.NavigationBarItem
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.Slider
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Switch
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.material3.TopAppBar
+          import androidx.compose.material3.TopAppBarDefaults
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableFloatStateOf
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.platform.LocalClipboardManager
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.AnnotatedString
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+          import java.security.MessageDigest
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+          import java.util.UUID
+          import java.util.zip.ZipInputStream
+
+          enum class RomBrand(
+              val displayName: String,
+              val osName: String,
+              val defaultVersion: String,
+              val primaryColor: Color,
+              val secondaryColor: Color,
+              val bootTagline: String
+          ) {
+              XIAOMI(
+                  displayName = "Xiaomi / Redmi / POCO",
+                  osName = "HyperOS",
+                  defaultVersion = "HyperOS 2.0 • Android 15",
+                  primaryColor = Color(0xFFFF6900),
+                  secondaryColor = Color(0xFF007DFF),
+                  bootTagline = "Powered by Xiaomi HyperOS (Profile VM)"
+              ),
+              OPPO(
+                  displayName = "OPPO / OnePlus / Realme",
+                  osName = "ColorOS",
+                  defaultVersion = "ColorOS 15 • Android 15",
+                  primaryColor = Color(0xFF00A870),
+                  secondaryColor = Color(0xFF14B8A6),
+                  bootTagline = "Smart & Smooth ColorOS (Profile VM)"
+              ),
+              SAMSUNG(
+                  displayName = "Samsung Galaxy",
+                  osName = "One UI",
+                  defaultVersion = "One UI 7 • Android 15",
+                  primaryColor = Color(0xFF2563EB),
+                  secondaryColor = Color(0xFF60A5FA),
+                  bootTagline = "Samsung One UI (Profile VM)"
+              ),
+              PIXEL(
+                  displayName = "Google Pixel",
+                  osName = "Pixel AOSP",
+                  defaultVersion = "Android 15 QPR",
+                  primaryColor = Color(0xFF8B5CF6),
+                  secondaryColor = Color(0xFF4285F4),
+                  bootTagline = "Google Pixel Experience (Profile VM)"
+              ),
+              CUSTOM(
+                  displayName = "Custom GSI / ROM",
+                  osName = "Generic System",
+                  defaultVersion = "Treble GSI ARM64",
+                  primaryColor = Color(0xFFD97745),
+                  secondaryColor = Color(0xFFF59E0B),
+                  bootTagline = "Generic ARM64 Environment"
+              )
+          }
+
+          data class VmInstance(
+              val id: String,
+              val name: String,
+              val brand: RomBrand,
+              val androidVersion: String,
+              val ramGb: Int,
+              val storageGb: Int,
+              val romFileName: String,
+              val romSizeText: String,
+              val romHashPreview: String,
+              val romFormat: String,
+              val compatibilityNote: String,
+              val darkMode: Boolean,
+              val notes: String,
+              val createdAt: String
+          )
+
+          data class RomInspection(
+              val fileName: String,
+              val sizeBytes: Long,
+              val sizeFormatted: String,
+              val sha256Prefix: String,
+              val detectedBrand: RomBrand,
+              val detectedFormat: String,
+              val detectedVersion: String,
+              val entryCountScanned: Int,
+              val keyMarkers: List<String>,
+              val isStockVendorRom: Boolean,
+              val compatibilitySummary: String
+          )
+
+          data class HostCapabilities(
+              val manufacturer: String,
+              val model: String,
+              val androidRelease: String,
+              val sdkInt: Int,
+              val abis: String,
+              val totalRamGb: Double,
+              val freeRamGb: Double,
+              val totalStorageGb: Double,
+              val freeStorageGb: Double,
+              val kvmExists: Boolean,
+              val kvmReadable: Boolean,
+              val avfSupported: Boolean,
+              val rootBinaryFound: Boolean,
+              val termuxInstalled: Boolean,
+              val shizukuInstalled: Boolean
+          )
+
+          private val AppColorScheme = darkColorScheme(
+              primary = Color(0xFFD97745),
+              secondary = Color(0xFF38BDF8),
+              background = Color(0xFF0F1218),
+              surface = Color(0xFF171B24),
+              surfaceVariant = Color(0xFF212734),
+              onPrimary = Color.White,
+              onBackground = Color(0xFFF1F5F9),
+              onSurface = Color(0xFFE2E8F0)
+          )
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent {
+                      MaterialTheme(colorScheme = AppColorScheme) {
+                          Surface(
+                              modifier = Modifier.fillMaxSize(),
+                              color = MaterialTheme.colorScheme.background
+                          ) {
+                              MultiRomVmApp()
+                          }
+                      }
+                  }
+              }
+          }
+
+          private const val PREFS_NAME = "multirom_vm_prefs_v1"
+          private const val KEY_VMS = "vm_instances"
+
+          private fun currentTimeLabel(): String =
+              SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+          private fun currentDateLabel(): String =
+              SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+
+          private fun formatBytes(bytes: Long): String {
+              if (bytes <= 0L) return "0 B"
+              val kb = bytes / 1024.0
+              val mb = kb / 1024.0
+              val gb = mb / 1024.0
+              return when {
+                  gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+                  mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+                  else -> String.format(Locale.US, "%.0f KB", kb)
+              }
+          }
+
+          private fun saveVms(context: Context, list: List<VmInstance>) {
+              val arr = JSONArray()
+              list.forEach { vm ->
+                  val obj = JSONObject()
+                  obj.put("id", vm.id)
+                  obj.put("name", vm.name)
+                  obj.put("brand", vm.brand.name)
+                  obj.put("androidVersion", vm.androidVersion)
+                  obj.put("ramGb", vm.ramGb)
+                  obj.put("storageGb", vm.storageGb)
+                  obj.put("romFileName", vm.romFileName)
+                  obj.put("romSizeText", vm.romSizeText)
+                  obj.put("romHashPreview", vm.romHashPreview)
+                  obj.put("romFormat", vm.romFormat)
+                  obj.put("compatibilityNote", vm.compatibilityNote)
+                  obj.put("darkMode", vm.darkMode)
+                  obj.put("notes", vm.notes)
+                  obj.put("createdAt", vm.createdAt)
+                  arr.put(obj)
+              }
+              context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  .edit()
+                  .putString(KEY_VMS, arr.toString())
+                  .apply()
+          }
+
+          private fun loadVms(context: Context): List<VmInstance> {
+              val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                  .getString(KEY_VMS, null)
+              if (raw.isNullOrBlank()) {
+                  val defaults = listOf(
+                      VmInstance(
+                          id = UUID.randomUUID().toString(),
+                          name = "Xiaomi HyperOS Lab",
+                          brand = RomBrand.XIAOMI,
+                          androidVersion = RomBrand.XIAOMI.defaultVersion,
+                          ramGb = 6,
+                          storageGb = 64,
+                          romFileName = "hyperos_profile_template.vm",
+                          romSizeText = "Hồ sơ mẫu",
+                          romHashPreview = "PROFILE-XIAOMI",
+                          romFormat = "Profile UI Simulator",
+                          compatibilityNote = "Chế độ mô phỏng giao diện & không gian ghi chú độc lập.",
+                          darkMode = true,
+                          notes = "Máy ảo cấu hình mẫu phong cách Xiaomi HyperOS.",
+                          createdAt = currentDateLabel()
+                      ),
+                      VmInstance(
+                          id = UUID.randomUUID().toString(),
+                          name = "OPPO ColorOS Lab",
+                          brand = RomBrand.OPPO,
+                          androidVersion = RomBrand.OPPO.defaultVersion,
+                          ramGb = 8,
+                          storageGb = 128,
+                          romFileName = "coloros_profile_template.vm",
+                          romSizeText = "Hồ sơ mẫu",
+                          romHashPreview = "PROFILE-OPPO",
+                          romFormat = "Profile UI Simulator",
+                          compatibilityNote = "Chế độ mô phỏng giao diện & không gian ghi chú độc lập.",
+                          darkMode = true,
+                          notes = "Máy ảo cấu hình mẫu phong cách OPPO ColorOS.",
+                          createdAt = currentDateLabel()
+                      )
+                  )
+                  saveVms(context, defaults)
+                  return defaults
+              }
+
+              return try {
+                  val arr = JSONArray(raw)
+                  val result = mutableListOf<VmInstance>()
+                  for (i in 0 until arr.length()) {
+                      val obj = arr.getJSONObject(i)
+                      val brandName = obj.optString("brand", RomBrand.CUSTOM.name)
+                      val brand = try {
+                          RomBrand.valueOf(brandName)
+                      } catch (_: Exception) {
+                          RomBrand.CUSTOM
+                      }
+                      result.add(
+                          VmInstance(
+                              id = obj.optString("id", UUID.randomUUID().toString()),
+                              name = obj.optString("name", brand.osName),
+                              brand = brand,
+                              androidVersion = obj.optString("androidVersion", brand.defaultVersion),
+                              ramGb = obj.optInt("ramGb", 4),
+                              storageGb = obj.optInt("storageGb", 64),
+                              romFileName = obj.optString("romFileName", "profile.vm"),
+                              romSizeText = obj.optString("romSizeText", "Hồ sơ mẫu"),
+                              romHashPreview = obj.optString("romHashPreview", "N/A"),
+                              romFormat = obj.optString("romFormat", "Profile"),
+                              compatibilityNote = obj.optString("compatibilityNote", ""),
+                              darkMode = obj.optBoolean("darkMode", true),
+                              notes = obj.optString("notes", ""),
+                              createdAt = obj.optString("createdAt", currentDateLabel())
+                          )
+                      )
+                  }
+                  result
+              } catch (_: Exception) {
+                  emptyList()
+              }
+          }
+
+          private fun isPackageInstalled(context: Context, pkg: String): Boolean {
+              return try {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      context.packageManager.getPackageInfo(
+                          pkg,
+                          PackageManager.PackageInfoFlags.of(0)
+                      )
+                  } else {
+                      @Suppress("DEPRECATION")
+                      context.packageManager.getPackageInfo(pkg, 0)
+                  }
+                  true
+              } catch (_: Exception) {
+                  false
+              }
+          }
+
+          private fun detectHostCapabilities(context: Context): HostCapabilities {
+              val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+              val memInfo = ActivityManager.MemoryInfo()
+              am.getMemoryInfo(memInfo)
+
+              val stat = StatFs(Environment.getDataDirectory().path)
+              val kvm = File("/dev/kvm")
+              val rootPaths = listOf(
+                  "/system/bin/su",
+                  "/system/xbin/su",
+                  "/sbin/su",
+                  "/system/app/Superuser.apk"
+              )
+              val avf = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  context.packageManager.hasSystemFeature("android.software.virtualization_framework")
+              } else {
+                  false
+              }
+
+              return HostCapabilities(
+                  manufacturer = Build.MANUFACTURER.uppercase(Locale.getDefault()),
+                  model = Build.MODEL,
+                  androidRelease = Build.VERSION.RELEASE ?: "?",
+                  sdkInt = Build.VERSION.SDK_INT,
+                  abis = Build.SUPPORTED_ABIS.joinToString(", "),
+                  totalRamGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0),
+                  freeRamGb = memInfo.availMem / (1024.0 * 1024.0 * 1024.0),
+                  totalStorageGb = stat.totalBytes / (1024.0 * 1024.0 * 1024.0),
+                  freeStorageGb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0),
+                  kvmExists = kvm.exists(),
+                  kvmReadable = kvm.exists() && kvm.canRead(),
+                  avfSupported = avf,
+                  rootBinaryFound = rootPaths.any { File(it).exists() },
+                  termuxInstalled = isPackageInstalled(context, "com.termux"),
+                  shizukuInstalled = isPackageInstalled(context, "moe.shizuku.privileged.api")
+              )
+          }
+
+          private fun guessBrandFromText(text: String): RomBrand {
+              val lower = text.lowercase(Locale.getDefault())
+              return when {
+                  listOf("miui", "hyperos", "xiaomi", "redmi", "poco", "xm_").any { lower.contains(it) } ->
+                      RomBrand.XIAOMI
+                  listOf("coloros", "oppo", "oplus", "realme", "oneplus", "ozip").any { lower.contains(it) } ->
+                      RomBrand.OPPO
+                  listOf("samsung", "oneui", "sm-", "ap_", "csc_").any { lower.contains(it) } ->
+                      RomBrand.SAMSUNG
+                  listOf("pixel", "google", "aosp", "oriole", "cheetah", "husky", "tokay").any { lower.contains(it) } ->
+                      RomBrand.PIXEL
+                  else -> RomBrand.CUSTOM
+              }
+          }
+
+          private fun queryFileNameAndSize(context: Context, uri: Uri): Pair<String, Long> {
+              var name = "rom_package"
+              var size = 0L
+              context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                  val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                  val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                  if (cursor.moveToFirst()) {
+                      if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+                      if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                  }
+              }
+              return name to size
+          }
+
+          private suspend fun inspectRomUri(context: Context, uri: Uri): RomInspection =
+              withContext(Dispatchers.IO) {
+                  val (fileName, fileSize) = queryFileNameAndSize(context, uri)
+                  val digest = MessageDigest.getInstance("SHA-256")
+                  val buffer = ByteArray(64 * 1024)
+                  val maxHashBytes = 16L * 1024L * 1024L
+                  var hashedTotal = 0L
+
+                  try {
+                      context.contentResolver.openInputStream(uri)?.use { stream ->
+                          while (hashedTotal < maxHashBytes) {
+                              val toRead = minOf(buffer.size.toLong(), maxHashBytes - hashedTotal).toInt()
+                              val read = stream.read(buffer, 0, toRead)
+                              if (read <= 0) break
+                              digest.update(buffer, 0, read)
+                              hashedTotal += read
+                          }
+                      }
+                  } catch (_: Exception) {
+                  }
+
+                  val shaHex = digest.digest()
+                      .take(8)
+                      .joinToString("") { "%02x".format(it) }
+                      .uppercase(Locale.US)
+
+                  val lowerName = fileName.lowercase(Locale.getDefault())
+                  val markers = mutableListOf<String>()
+                  var scannedEntries = 0
+                  var propText = ""
+
+                  val isZipCandidate = lowerName.endsWith(".zip") || lowerName.endsWith(".ozip")
+                  if (isZipCandidate) {
+                      try {
+                          context.contentResolver.openInputStream(uri)?.use { raw ->
+                              ZipInputStream(raw).use { zis ->
+                                  var entry = zis.nextEntry
+                                  while (entry != null && scannedEntries < 400) {
+                                      scannedEntries++
+                                      val entryName = entry.name
+                                      val entryLower = entryName.lowercase(Locale.getDefault())
+                                      when {
+                                          entryLower == "payload.bin" -> markers.add("payload.bin (A/B OTA)")
+                                          entryLower.contains("updater-script") -> markers.add("updater-script (Recovery)")
+                                          entryLower.endsWith("system.img") -> markers.add("system.img")
+                                          entryLower.endsWith("super.img") -> markers.add("super.img (Dynamic Partitions)")
+                                          entryLower.endsWith("vendor.img") -> markers.add("vendor.img (HAL độc quyền)")
+                                          entryLower.endsWith("boot.img") -> markers.add("boot.img (Kernel gốc)")
+                                          entryLower.endsWith("vbmeta.img") -> markers.add("vbmeta.img (Verified Boot)")
+                                          entryLower.contains("system.new.dat") -> markers.add("system.new.dat")
+                                          entryLower.contains("metadata") && entryLower.contains("ota") -> markers.add("OTA metadata")
+                                      }
+                                      if (entryLower.endsWith("build.prop") && propText.isEmpty()) {
+                                          val out = ByteArrayOutputStream()
+                                          val tmp = ByteArray(4096)
+                                          var total = 0
+                                          while (total < 65536) {
+                                              val r = zis.read(tmp, 0, minOf(tmp.size, 65536 - total))
+                                              if (r <= 0) break
+                                              out.write(tmp, 0, r)
+                                              total += r
+                                          }
+                                          propText = out.toString("UTF-8")
+                                          markers.add("build.prop")
+                                      }
+                                      zis.closeEntry()
+                                      entry = zis.nextEntry
+                                  }
+                              }
+                          }
+                      } catch (_: Exception) {
+                          markers.add("Không thể đọc mục ZIP (file mã hóa hoặc định dạng riêng như OZIP)")
+                      }
+                  }
+
+                  val combinedText = "$fileName\n$propText\n${markers.joinToString("\n")}"
+                  val detectedBrand = guessBrandFromText(combinedText)
+
+                  var detectedVersion = detectedBrand.defaultVersion
+                  if (propText.isNotEmpty()) {
+                      val lines = propText.lines()
+                      val androidVer = lines.firstOrNull { it.startsWith("ro.build.version.release=") }
+                          ?.substringAfter("=")?.trim()
+                      val miVer = lines.firstOrNull {
+                          it.startsWith("ro.mi.os.version.name=") || it.startsWith("ro.miui.ui.version.name=")
+                      }?.substringAfter("=")?.trim()
+                      val oplusVer = lines.firstOrNull {
+                          it.startsWith("ro.build.version.oplusrom=") || it.startsWith("ro.build.version.opporom=")
+                      }?.substringAfter("=")?.trim()
+                      if (!miVer.isNullOrBlank()) {
+                          detectedVersion = "$miVer • Android ${androidVer ?: "?"}"
+                      } else if (!oplusVer.isNullOrBlank()) {
+                          detectedVersion = "ColorOS $oplusVer • Android ${androidVer ?: "?"}"
+                      } else if (!androidVer.isNullOrBlank()) {
+                          detectedVersion = "${detectedBrand.osName} • Android $androidVer"
+                      }
+                  }
+
+                  val detectedFormat = when {
+                      lowerName.endsWith(".ozip") -> "OPPO Encrypted OZIP"
+                      lowerName.endsWith(".img") -> "Raw Partition Image (.img)"
+                      lowerName.endsWith(".tar") || lowerName.endsWith(".tar.md5") -> "Samsung Odin TAR"
+                      markers.any { it.contains("payload.bin") } -> "Android A/B OTA ZIP"
+                      markers.any { it.contains("updater-script") } -> "Recovery Flashable ZIP"
+                      isZipCandidate -> "ZIP Archive"
+                      else -> "Tệp ảnh / ROM khác"
+                  }
+
+                  val isStockVendor = markers.any {
+                      it.contains("vendor.img") || it.contains("vbmeta.img") ||
+                          it.contains("payload.bin") || it.contains("super.img")
+                  } || lowerName.endsWith(".ozip") || lowerName.endsWith(".tar.md5")
+
+                  val compatibility = if (isStockVendor) {
+                      "Phát hiện cấu trúc ROM gốc hãng (có vendor/boot/AVB hoặc gói mã hóa). Không thể khởi động trực tiếp như máy thật bên trong APK; app sẽ gắn thông tin ROM này vào máy ảo ${detectedBrand.osName} (UI Profile) để quản lý và chạy mô phỏng."
+                  } else if (lowerName.endsWith(".img")) {
+                      "Đã đọc tệp ảnh .img. Nếu là ảnh Android GSI ARM64 hoặc Linux ARM64 không mã hóa, bạn có thể xuất lệnh QEMU ARM64 ở mục Phần cứng để chạy thử trên Termux/AVF."
+                  } else {
+                      "Gói tệp đã được kiểm tra. App sẽ tạo hồ sơ máy ảo ${detectedBrand.osName} gắn với thông tin gói ROM này."
+                  }
+
+                  RomInspection(
+                      fileName = fileName,
+                      sizeBytes = fileSize,
+                      sizeFormatted = formatBytes(fileSize),
+                      sha256Prefix = shaHex,
+                      detectedBrand = detectedBrand,
+                      detectedFormat = detectedFormat,
+                      detectedVersion = detectedVersion,
+                      entryCountScanned = scannedEntries,
+                      keyMarkers = markers.distinct(),
+                      isStockVendorRom = isStockVendor,
+                      compatibilitySummary = compatibility
+                  )
+              }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun MultiRomVmApp() {
+              val context = LocalContext.current
+              var selectedTab by remember { mutableIntStateOf(0) }
+              var vmList by remember { mutableStateOf(loadVms(context)) }
+              var activeVm by remember { mutableStateOf<VmInstance?>(null) }
+              var showCreateDialog by remember { mutableStateOf(false) }
+              var prefillInspection by remember { mutableStateOf<RomInspection?>(null) }
+
+              val hostCaps = remember { detectHostCapabilities(context) }
+
+              fun persist(updated: List<VmInstance>) {
+                  vmList = updated
+                  saveVms(context, updated)
+              }
+
+              if (activeVm != null) {
+                  val current = vmList.firstOrNull { it.id == activeVm!!.id } ?: activeVm!!
+                  VirtualOsRunnerScreen(
+                      vm = current,
+                      onUpdateVm = { modified ->
+                          persist(vmList.map { if (it.id == modified.id) modified else it })
+                          activeVm = modified
+                      },
+                      onExit = { activeVm = null }
+                  )
+                  return
+              }
+
+              Scaffold(
+                  topBar = {
+                      TopAppBar(
+                          title = {
+                              Column {
+                                  Text(
+                                      text = "MultiROM VM",
+                                      fontWeight = FontWeight.Bold,
+                                      fontSize = 19.sp
+                                  )
+                                  Text(
+                                      text = "Tác giả: Trần Phạm Thành • Trình quản lý máy ảo ROM",
+                                      fontSize = 11.sp,
+                                      color = Color(0xFF94A3B8)
+                                  )
+                              }
+                          },
+                          colors = TopAppBarDefaults.topAppBarColors(
+                              containerColor = Color(0xFF141821),
+                              titleContentColor = Color.White
+                          )
+                      )
+                  },
+                  bottomBar = {
+                      NavigationBar(containerColor = Color(0xFF141821)) {
+                          NavigationBarItem(
+                              selected = selectedTab == 0,
+                              onClick = { selectedTab = 0 },
+                              icon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
+                              label = { Text("Máy ảo (${vmList.size})") }
+                          )
+                          NavigationBarItem(
+                              selected = selectedTab == 1,
+                              onClick = { selectedTab = 1 },
+                              icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                              label = { Text("Nạp ROM") }
+                          )
+                          NavigationBarItem(
+                              selected = selectedTab == 2,
+                              onClick = { selectedTab = 2 },
+                              icon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                              label = { Text("Phần cứng") }
+                          )
+                      }
+                  },
+                  floatingActionButton = {
+                      if (selectedTab == 0) {
+                          FloatingActionButton(
+                              onClick = {
+                                  prefillInspection = null
+                                  showCreateDialog = true
+                              },
+                              containerColor = MaterialTheme.colorScheme.primary
+                          ) {
+                              Icon(Icons.Rounded.Add, contentDescription = "Tạo máy ảo", tint = Color.White)
+                          }
+                      }
+                  }
+              ) { padding ->
+                  Box(
+                      modifier = Modifier
+                          .fillMaxSize()
+                          .padding(padding)
+                  ) {
+                      when (selectedTab) {
+                          0 -> VmListTab(
+                              vms = vmList,
+                              hostCaps = hostCaps,
+                              onBootVm = { activeVm = it },
+                              onDeleteVm = { target ->
+                                  persist(vmList.filterNot { it.id == target.id })
+                                  Toast.makeText(context, "Đã xóa ${target.name}", Toast.LENGTH_SHORT).show()
+                              }
+                          )
+                          1 -> RomInstallerTab(
+                              onCreateVmFromInspection = { info ->
+                                  val newVm = VmInstance(
+                                      id = UUID.randomUUID().toString(),
+                                      name = "${info.detectedBrand.osName} • ${info.fileName.substringBeforeLast('.').take(16)}",
+                                      brand = info.detectedBrand,
+                                      androidVersion = info.detectedVersion,
+                                      ramGb = 6,
+                                      storageGb = 64,
+                                      romFileName = info.fileName,
+                                      romSizeText = info.sizeFormatted,
+                                      romHashPreview = info.sha256Prefix,
+                                      romFormat = info.detectedFormat,
+                                      compatibilityNote = info.compatibilitySummary,
+                                      darkMode = true,
+                                      notes = "Gắn từ tệp ROM thật: ${info.fileName}\nSHA-256 (16MB đầu): ${info.sha256Prefix}",
+                                      createdAt = currentDateLabel()
+                                  )
+                                  persist(listOf(newVm) + vmList)
+                                  Toast.makeText(
+                                      context,
+                                      "Đã tạo máy ảo ${newVm.brand.osName} từ ${info.fileName}",
+                                      Toast.LENGTH_SHORT
+                                  ).show()
+                                  selectedTab = 0
+                              },
+                              onOpenCustomCreate = { info ->
+                                  prefillInspection = info
+                                  showCreateDialog = true
+                              }
+                          )
+                          2 -> HardwareCheckTab(hostCaps = hostCaps, vms = vmList)
+                      }
+                  }
+              }
+
+              if (showCreateDialog) {
+                  CreateVmDialog(
+                      initialInspection = prefillInspection,
+                      onDismiss = { showCreateDialog = false },
+                      onConfirm = { newVm ->
+                          persist(listOf(newVm) + vmList)
+                          showCreateDialog = false
+                          selectedTab = 0
+                      }
+                  )
+              }
+          }
+
+          @Composable
+          private fun VmListTab(
+              vms: List<VmInstance>,
+              hostCaps: HostCapabilities,
+              onBootVm: (VmInstance) -> Unit,
+              onDeleteVm: (VmInstance) -> Unit
+          ) {
+              LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  item {
+                      Card(
+                          colors = CardDefaults.cardColors(containerColor = Color(0xFF1D2330)),
+                          border = BorderStroke(1.dp, Color(0xFF334155))
+                      ) {
+                          Row(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(14.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              Icon(
+                                  Icons.Rounded.PhoneAndroid,
+                                  contentDescription = null,
+                                  tint = Color(0xFFD97745),
+                                  modifier = Modifier.size(30.dp)
+                              )
+                              Spacer(Modifier.width(12.dp))
+                              Column(modifier = Modifier.weight(1f)) {
+                                  Text(
+                                      text = "${hostCaps.manufacturer} ${hostCaps.model} • Android ${hostCaps.androidRelease}",
+                                      fontWeight = FontWeight.SemiBold,
+                                      fontSize = 13.sp,
+                                      color = Color.White
+                                  )
+                                  Text(
+                                      text = "KVM: ${if (hostCaps.kvmExists) "Có" else "Không"} • AVF: ${if (hostCaps.avfSupported) "Hỗ trợ" else "Chưa bật"} • RAM trống ${String.format(Locale.US, "%.1f", hostCaps.freeRamGb)} GB",
+                                      fontSize = 11.sp,
+                                      color = Color(0xFF94A3B8)
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+                  item {
+                      Text(
+                          text = "Lưu ý kỹ thuật: Mỗi máy ảo chạy hồ sơ hệ điều hành mô phỏng & không gian dữ liệu riêng biệt (UI Sandbox), không flash trực tiếp kernel/HAL độc quyền của hãng vào thiết bị thật.",
+                          fontSize = 11.5.sp,
+                          color = Color(0xFF94A3B8),
+                          lineHeight = 16.sp
+                      )
+                  }
+
+                  if (vms.isEmpty()) {
+                      item {
+                          Box(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(vertical = 48.dp),
+                              contentAlignment = Alignment.Center
+                          ) {
+                              Text(
+                                  text = "Chưa có máy ảo nào. Nhấn nút + để tạo mới.",
+                                  color = Color(0xFF94A3B8)
+                              )
+                          }
+                      }
+                  } else {
+                      items(vms, key = { it.id }) { vm ->
+                          VmCard(
+                              vm = vm,
+                              onBoot = { onBootVm(vm) },
+                              onDelete = { onDeleteVm(vm) }
+                          )
+                      }
+                  }
+                  item { Spacer(Modifier.height(72.dp)) }
+              }
+          }
+
+          @Composable
+          private fun VmCard(
+              vm: VmInstance,
+              onBoot: () -> Unit,
+              onDelete: () -> Unit
+          ) {
+              Card(
+                  shape = RoundedCornerShape(16.dp),
+                  colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26)),
+                  border = BorderStroke(1.dp, vm.brand.primaryColor.copy(alpha = 0.45f))
+              ) {
+                  Column(modifier = Modifier.padding(16.dp)) {
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                          Box(
+                              modifier = Modifier
+                                  .size(44.dp)
+                                  .clip(RoundedCornerShape(12.dp))
+                                  .background(
+                                      Brush.linearGradient(
+                                          listOf(vm.brand.primaryColor, vm.brand.secondaryColor)
+                                      )
+                                  ),
+                              contentAlignment = Alignment.Center
+                          ) {
+                              Text(
+                                  text = vm.brand.osName.take(2).uppercase(Locale.US),
+                                  color = Color.White,
+                                  fontWeight = FontWeight.Bold,
+                                  fontSize = 15.sp
+                              )
+                          }
+                          Spacer(Modifier.width(12.dp))
+                          Column(modifier = Modifier.weight(1f)) {
+                              Text(
+                                  text = vm.name,
+                                  fontWeight = FontWeight.Bold,
+                                  fontSize = 16.sp,
+                                  color = Color.White,
+                                  maxLines = 1,
+                                  overflow = TextOverflow.Ellipsis
+                              )
+                              Text(
+                                  text = "${vm.brand.displayName} • ${vm.androidVersion}",
+                                  fontSize = 12.sp,
+                                  color = vm.brand.primaryColor
+                              )
+                          }
+                          IconButton(onClick = onDelete) {
+                              Icon(
+                                  Icons.Rounded.Delete,
+                                  contentDescription = "Xóa",
+                                  tint = Color(0xFF94A3B8)
+                              )
+                          }
+                      }
+
+                      Spacer(Modifier.height(10.dp))
+                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                          MiniTag("RAM ${vm.ramGb} GB")
+                          MiniTag("ROM ${vm.storageGb} GB")
+                          MiniTag(vm.romFormat.take(20))
+                      }
+
+                      Spacer(Modifier.height(8.dp))
+                      Text(
+                          text = "Gói: ${vm.romFileName} (${vm.romSizeText})",
+                          fontSize = 11.5.sp,
+                          color = Color(0xFFCBD5E1),
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                      )
+                      Text(
+                          text = "Mã kiểm tra: ${vm.romHashPreview} • Tạo: ${vm.createdAt}",
+                          fontSize = 10.5.sp,
+                          color = Color(0xFF64748B)
+                      )
+
+                      Spacer(Modifier.height(12.dp))
+                      Button(
+                          onClick = onBoot,
+                          modifier = Modifier.fillMaxWidth(),
+                          colors = ButtonDefaults.buttonColors(containerColor = vm.brand.primaryColor),
+                          shape = RoundedCornerShape(10.dp)
+                      ) {
+                          Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                          Spacer(Modifier.width(6.dp))
+                          Text("Khởi động ${vm.brand.osName}", fontWeight = FontWeight.Bold)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun MiniTag(label: String) {
+              Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = Color(0xFF252D3D)
+              ) {
+                  Text(
+                      text = label,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                      fontSize = 10.5.sp,
+                      color = Color(0xFFE2E8F0)
+                  )
+              }
+          }
+
+          @Composable
+          private fun RomInstallerTab(
+              onCreateVmFromInspection: (RomInspection) -> Unit,
+              onOpenCustomCreate: (RomInspection) -> Unit
+          ) {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              var scanning by remember { mutableStateOf(false) }
+              var progress by remember { mutableFloatStateOf(0f) }
+              var inspection by remember { mutableStateOf<RomInspection?>(null) }
+
+              val picker = rememberLauncherForActivityResult(
+                  contract = ActivityResultContracts.OpenDocument()
+              ) { uri ->
+                  if (uri != null) {
+                      scanning = true
+                      progress = 0.25f
+                      scope.launch {
+                          delay(150)
+                          progress = 0.55f
+                          val result = inspectRomUri(context, uri)
+                          progress = 1f
+                          inspection = result
+                          scanning = false
+                      }
+                  }
+              }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(14.dp)
+              ) {
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26)),
+                      border = BorderStroke(1.dp, Color(0xFF334155))
+                  ) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Row(verticalAlignment = Alignment.CenterVertically) {
+                              Icon(
+                                  Icons.Rounded.FolderOpen,
+                                  contentDescription = null,
+                                  tint = Color(0xFFD97745),
+                                  modifier = Modifier.size(28.dp)
+                              )
+                              Spacer(Modifier.width(10.dp))
+                              Text(
+                                  text = "Phân tích & nạp gói ROM từ bộ nhớ",
+                                  fontWeight = FontWeight.Bold,
+                                  fontSize = 16.sp,
+                                  color = Color.White
+                              )
+                          }
+                          Spacer(Modifier.height(8.dp))
+                          Text(
+                              text = "Hỗ trợ kiểm tra nhanh tệp .zip, .ozip, .img, .tar/.tar.md5 (Xiaomi HyperOS/MIUI, OPPO ColorOS, Samsung OneUI, Pixel, GSI). App chỉ đọc phần đầu 16MB để băm SHA-256 và quét tối đa 400 mục ZIP nhằm tránh treo máy.",
+                              fontSize = 12.sp,
+                              color = Color(0xFF94A3B8),
+                              lineHeight = 17.sp
+                          )
+                          Spacer(Modifier.height(14.dp))
+                          Button(
+                              onClick = { picker.launch(arrayOf("*/*")) },
+                              enabled = !scanning,
+                              modifier = Modifier.fillMaxWidth()
+                          ) {
+                              Icon(Icons.Rounded.Folder, contentDescription = null)
+                              Spacer(Modifier.width(8.dp))
+                              Text(if (scanning) "Đang quét gói ROM..." else "Chọn tệp ROM trên máy")
+                          }
+
+                          if (scanning) {
+                              Spacer(Modifier.height(10.dp))
+                              LinearProgressIndicator(
+                                  progress = { progress },
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+                          }
+                      }
+                  }
+
+                  inspection?.let { info ->
+                      Card(
+                          colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26)),
+                          border = BorderStroke(1.dp, info.detectedBrand.primaryColor.copy(alpha = 0.6f))
+                      ) {
+                          Column(modifier = Modifier.padding(16.dp)) {
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Icon(
+                                      if (info.isStockVendorRom) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
+                                      contentDescription = null,
+                                      tint = if (info.isStockVendorRom) Color(0xFFF59E0B) else Color(0xFF22C55E)
+                                  )
+                                  Spacer(Modifier.width(8.dp))
+                                  Text(
+                                      text = "Kết quả kiểm tra ROM",
+                                      fontWeight = FontWeight.Bold,
+                                      fontSize = 15.sp,
+                                      color = Color.White
+                                  )
+                              }
+                              Spacer(Modifier.height(10.dp))
+                              InfoRow("Tên tệp", info.fileName)
+                              InfoRow("Dung lượng", info.sizeFormatted)
+                              InfoRow("Định dạng", info.detectedFormat)
+                              InfoRow("Hệ máy nhận diện", info.detectedBrand.displayName)
+                              InfoRow("Phiên bản", info.detectedVersion)
+                              InfoRow("SHA-256 (16MB đầu)", info.sha256Prefix)
+                              InfoRow("Số mục ZIP đã quét", "${info.entryCountScanned}")
+
+                              if (info.keyMarkers.isNotEmpty()) {
+                                  Spacer(Modifier.height(8.dp))
+                                  Text(
+                                      text = "Thành phần phát hiện:",
+                                      fontWeight = FontWeight.SemiBold,
+                                      fontSize = 12.sp,
+                                      color = Color(0xFFE2E8F0)
+                                  )
+                                  info.keyMarkers.forEach { marker ->
+                                      Text(
+                                          text = "• $marker",
+                                          fontSize = 11.5.sp,
+                                          color = Color(0xFF38BDF8)
+                                      )
+                                  }
+                              }
+
+                              Spacer(Modifier.height(10.dp))
+                              Surface(
+                                  color = Color(0xFF232B3A),
+                                  shape = RoundedCornerShape(8.dp)
+                              ) {
+                                  Text(
+                                      text = info.compatibilitySummary,
+                                      modifier = Modifier.padding(10.dp),
+                                      fontSize = 11.5.sp,
+                                      color = Color(0xFFE2E8F0),
+                                      lineHeight = 16.sp
+                                  )
+                              }
+
+                              Spacer(Modifier.height(12.dp))
+                              Button(
+                                  onClick = { onCreateVmFromInspection(info) },
+                                  modifier = Modifier.fillMaxWidth(),
+                                  colors = ButtonDefaults.buttonColors(containerColor = info.detectedBrand.primaryColor)
+                              ) {
+                                  Text("Tạo nhanh máy ảo ${info.detectedBrand.osName}")
+                              }
+                              Spacer(Modifier.height(6.dp))
+                              OutlinedButton(
+                                  onClick = { onOpenCustomCreate(info) },
+                                  modifier = Modifier.fillMaxWidth()
+                              ) {
+                                  Text("Tùy chỉnh cấu hình RAM / tên máy ảo")
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun HardwareCheckTab(
+              hostCaps: HostCapabilities,
+              vms: List<VmInstance>
+          ) {
+              val context = LocalContext.current
+              val clipboard = LocalClipboardManager.current
+              val sampleVm = vms.firstOrNull()
+              val qemuCommand = buildString {
+                  append("pkg install qemu-system-aarch64-headless\n")
+                  append("qemu-system-aarch64 \\\n")
+                  append("  -M virt -cpu cortex-a76 -smp 4 \\\n")
+                  append("  -m ${(sampleVm?.ramGb ?: 4) * 1024}M \\\n")
+                  append("  -drive file=${sampleVm?.romFileName ?: "gsi_arm64.img"},if=virtio,format=raw \\\n")
+                  append("  -nographic")
+              }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26)),
+                      border = BorderStroke(1.dp, Color(0xFF334155))
+                  ) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Text(
+                              text = "Kiểm tra phần cứng ảo hóa máy thật",
+                              fontWeight = FontWeight.Bold,
+                              fontSize = 15.sp,
+                              color = Color.White
+                          )
+                          Spacer(Modifier.height(10.dp))
+                          InfoRow("Thiết bị", "${hostCaps.manufacturer} ${hostCaps.model}")
+                          InfoRow("Hệ điều hành", "Android ${hostCaps.androidRelease} (SDK ${hostCaps.sdkInt})")
+                          InfoRow("Kiến trúc CPU", hostCaps.abis)
+                          InfoRow(
+                              "RAM thật",
+                              String.format(Locale.US, "%.1f GB trống / %.1f GB", hostCaps.freeRamGb, hostCaps.totalRamGb)
+                          )
+                          InfoRow(
+                              "Bộ nhớ trong",
+                              String.format(Locale.US, "%.1f GB trống / %.1f GB", hostCaps.freeStorageGb, hostCaps.totalStorageGb)
+                          )
+                          HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFF2B3445))
+                          StatusRow("/dev/kvm (tăng tốc phần cứng)", hostCaps.kvmExists, if (hostCaps.kvmReadable) "Đọc được" else "Cần quyền hệ thống")
+                          StatusRow("Android Virtualization Framework", hostCaps.avfSupported, if (hostCaps.avfSupported) "Có hỗ trợ" else "Không có cờ AVF")
+                          StatusRow("Binary Root (su)", hostCaps.rootBinaryFound, if (hostCaps.rootBinaryFound) "Phát hiện" else "Máy chưa root")
+                          StatusRow("Termux", hostCaps.termuxInstalled, if (hostCaps.termuxInstalled) "Đã cài" else "Chưa cài")
+                          StatusRow("Shizuku", hostCaps.shizukuInstalled, if (hostCaps.shizukuInstalled) "Đã cài" else "Chưa cài")
+                      }
+                  }
+
+                  Card(
+                      colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26)),
+                      border = BorderStroke(1.dp, Color(0xFF334155))
+                  ) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Row(
+                              modifier = Modifier.fillMaxWidth(),
+                              verticalAlignment = Alignment.CenterVertically,
+                              horizontalArrangement = Arrangement.SpaceBetween
+                          ) {
+                              Text(
+                                  text = "Lệnh QEMU ARM64 mẫu (ảnh GSI/Linux)",
+                                  fontWeight = FontWeight.Bold,
+                                  fontSize = 14.sp,
+                                  color = Color.White
+                              )
+                              IconButton(onClick = {
+                                  clipboard.setText(AnnotatedString(qemuCommand))
+                                  Toast.makeText(context, "Đã sao chép lệnh QEMU", Toast.LENGTH_SHORT).show()
+                              }) {
+                                  Icon(Icons.Rounded.ContentCopy, contentDescription = "Sao chép")
+                              }
+                          }
+                          Surface(
+                              color = Color(0xFF0C0F14),
+                              shape = RoundedCornerShape(8.dp),
+                              modifier = Modifier.fillMaxWidth()
+                          ) {
+                              Text(
+                                  text = qemuCommand,
+                                  modifier = Modifier.padding(12.dp),
+                                  fontFamily = FontFamily.Monospace,
+                                  fontSize = 11.5.sp,
+                                  color = Color(0xFF38BDF8),
+                                  lineHeight = 16.sp
+                              )
+                          }
+                          Spacer(Modifier.height(8.dp))
+                          Text(
+                              text = "Lưu ý: QEMU không cần root có thể chạy Linux ARM64 hoặc một số ảnh nhẹ, nhưng tốc độ sẽ chậm nếu máy không mở /dev/kvm. Các bản ROM gốc đóng của Xiaomi/OPPO/Samsung vẫn không thể chạy trực tiếp bằng lệnh này do khác driver/SoC.",
+                              fontSize = 11.5.sp,
+                              color = Color(0xFF94A3B8),
+                              lineHeight = 16.sp
+                          )
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun InfoRow(label: String, value: String) {
+              Row(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(vertical = 3.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                  Text(text = label, fontSize = 12.sp, color = Color(0xFF94A3B8))
+                  Spacer(Modifier.width(12.dp))
+                  Text(
+                      text = value,
+                      fontSize = 12.sp,
+                      color = Color(0xFFF1F5F9),
+                      fontWeight = FontWeight.Medium,
+                      textAlign = TextAlign.End,
+                      modifier = Modifier.weight(1f, fill = false)
+                  )
+              }
+          }
+
+          @Composable
+          private fun StatusRow(label: String, ok: Boolean, detail: String) {
+              Row(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(vertical = 3.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                  Text(text = label, fontSize = 12.sp, color = Color(0xFFCBD5E1), modifier = Modifier.weight(1f))
+                  Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = if (ok) Color(0xFF14532D) else Color(0xFF3B2420)
+                  ) {
+                      Text(
+                          text = detail,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                          fontSize = 10.5.sp,
+                          color = if (ok) Color(0xFF86EFAC) else Color(0xFFFDBA74)
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          private fun CreateVmDialog(
+              initialInspection: RomInspection?,
+              onDismiss: () -> Unit,
+              onConfirm: (VmInstance) -> Unit
+          ) {
+              var selectedBrand by remember { mutableStateOf(initialInspection?.detectedBrand ?: RomBrand.XIAOMI) }
+              var vmName by remember {
+                  mutableStateOf(
+                      initialInspection?.fileName?.substringBeforeLast('.')?.take(22)
+                          ?: "${selectedBrand.osName} VM"
+                  )
+              }
+              var androidVer by remember {
+                  mutableStateOf(initialInspection?.detectedVersion ?: selectedBrand.defaultVersion)
+              }
+              var ramGb by remember { mutableFloatStateOf(6f) }
+              var storageGb by remember { mutableFloatStateOf(64f) }
+
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  title = { Text("Tạo máy ảo mới", fontWeight = FontWeight.Bold) },
+                  text = {
+                      Column(
+                          modifier = Modifier.verticalScroll(rememberScrollState()),
+                          verticalArrangement = Arrangement.spacedBy(10.dp)
+                      ) {
+                          Text("Chọn hệ máy:", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              items(RomBrand.values().toList()) { brand ->
+                                  FilterChip(
+                                      selected = selectedBrand == brand,
+                                      onClick = {
+                                          selectedBrand = brand
+                                          if (initialInspection == null) {
+                                              vmName = "${brand.osName} VM"
+                                              androidVer = brand.defaultVersion
+                                          }
+                                      },
+                                      label = { Text(brand.osName, fontSize = 11.sp) }
+                                  )
+                              }
+                          }
+                          OutlinedTextField(
+                              value = vmName,
+                              onValueChange = { vmName = it },
+                              label = { Text("Tên máy ảo") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth()
+                          )
+                          OutlinedTextField(
+                              value = androidVer,
+                              onValueChange = { androidVer = it },
+                              label = { Text("Phiên bản ROM / Android") },
+                              singleLine = true,
+                              modifier = Modifier.fillMaxWidth()
+                          )
+                          Text("RAM cấu hình hồ sơ: ${ramGb.toInt()} GB", fontSize = 12.sp)
+                          Slider(
+                              value = ramGb,
+                              onValueChange = { ramGb = it },
+                              valueRange = 2f..12f,
+                              steps = 9
+                          )
+                          Text("Bộ nhớ cấu hình hồ sơ: ${storageGb.toInt()} GB", fontSize = 12.sp)
+                          Slider(
+                              value = storageGb,
+                              onValueChange = { storageGb = it },
+                              valueRange = 16f..256f,
+                              steps = 7
+                          )
+                      }
+                  },
+                  confirmButton = {
+                      Button(onClick = {
+                          onConfirm(
+                              VmInstance(
+                                  id = UUID.randomUUID().toString(),
+                                  name = vmName.trim().ifEmpty { "${selectedBrand.osName} VM" },
+                                  brand = selectedBrand,
+                                  androidVersion = androidVer.trim().ifEmpty { selectedBrand.defaultVersion },
+                                  ramGb = ramGb.toInt(),
+                                  storageGb = storageGb.toInt(),
+                                  romFileName = initialInspection?.fileName ?: "profile_${selectedBrand.name.lowercase(Locale.US)}.vm",
+                                  romSizeText = initialInspection?.sizeFormatted ?: "Hồ sơ mẫu",
+                                  romHashPreview = initialInspection?.sha256Prefix ?: "PROFILE-${selectedBrand.name.take(4)}",
+                                  romFormat = initialInspection?.detectedFormat ?: "Profile UI Simulator",
+                                  compatibilityNote = initialInspection?.compatibilitySummary ?: "Chạy môi trường mô phỏng cô lập riêng biệt.",
+                                  darkMode = true,
+                                  notes = "",
+                                  createdAt = currentDateLabel()
+                              )
+                          )
+                      }) {
+                          Text("Tạo máy ảo")
+                      }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss) { Text("Hủy") }
+                  }
+              )
+          }
+
+          private enum class VirtualSubScreen { HOME, SETTINGS, NOTES, ROM_INFO }
+
+          @Composable
+          private fun VirtualOsRunnerScreen(
+              vm: VmInstance,
+              onUpdateVm: (VmInstance) -> Unit,
+              onExit: () -> Unit
+          ) {
+              var booting by remember { mutableStateOf(true) }
+              var bootProgress by remember { mutableFloatStateOf(0f) }
+              var bootLog by remember { mutableStateOf("Đang khởi tạo sandbox hồ sơ...") }
+              var showControlCenter by remember { mutableStateOf(false) }
+              var subScreen by remember { mutableStateOf(VirtualSubScreen.HOME) }
+              var wifiOn by remember { mutableStateOf(true) }
+              var btOn by remember { mutableStateOf(true) }
+              var airplaneOn by remember { mutableStateOf(false) }
+              var flashOn by remember { mutableStateOf(false) }
+              var locOn by remember { mutableStateOf(true) }
+              var brightness by remember { mutableFloatStateOf(0.8f) }
+              var volume by remember { mutableFloatStateOf(0.65f) }
+
+              BackHandler {
+                  when {
+                      showControlCenter -> showControlCenter = false
+                      subScreen != VirtualSubScreen.HOME -> subScreen = VirtualSubScreen.HOME
+                      else -> onExit()
+                  }
+              }
+
+              LaunchedEffect(vm.id) {
+                  val steps = listOf(
+                      0.2f to "Nạp cấu hình phần ảo: RAM ${vm.ramGb} GB / ROM ${vm.storageGb} GB...",
+                      0.45f to "Áp dụng giao diện hệ máy: ${vm.brand.osName}...",
+                      0.72f to "Gắn siêu dữ liệu gói: ${vm.romFileName}...",
+                      0.9f to "Khởi động Launcher & kho ghi chú cô lập...",
+                      1.0f to "Sẵn sàng!"
+                  )
+                  for ((p, msg) in steps) {
+                      bootProgress = p
+                      bootLog = msg
+                      delay(320)
+                  }
+                  delay(200)
+                  booting = false
+              }
+
+              if (booting) {
+                  Box(
+                      modifier = Modifier
+                          .fillMaxSize()
+                          .background(
+                              Brush.verticalGradient(
+                                  listOf(Color(0xFF07090E), vm.brand.primaryColor.copy(alpha = 0.25f), Color(0xFF07090E))
+                              )
+                          ),
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Column(
+                          horizontalAlignment = Alignment.CenterHorizontally,
+                          modifier = Modifier.padding(32.dp)
+                      ) {
+                          Text(
+                              text = vm.brand.osName,
+                              fontSize = 34.sp,
+                              fontWeight = FontWeight.ExtraBold,
+                              color = Color.White
+                          )
+                          Spacer(Modifier.height(6.dp))
+                          Text(
+                              text = vm.brand.bootTagline,
+                              fontSize = 12.sp,
+                              color = vm.brand.primaryColor
+                          )
+                          Spacer(Modifier.height(28.dp))
+                          LinearProgressIndicator(
+                              progress = { bootProgress },
+                              modifier = Modifier.fillMaxWidth(0.75f),
+                              color = vm.brand.primaryColor,
+                              trackColor = Color(0xFF1F2937)
+                          )
+                          Spacer(Modifier.height(10.dp))
+                          Text(
+                              text = bootLog,
+                              fontSize = 11.5.sp,
+                              color = Color(0xFF94A3B8),
+                              textAlign = TextAlign.Center
+                          )
+                      }
+                  }
+                  return
+              }
+
+              val bgBrush = if (vm.darkMode) {
+                  Brush.verticalGradient(
+                      listOf(
+                          vm.brand.primaryColor.copy(alpha = 0.28f),
+                          Color(0xFF0F172A),
+                          vm.brand.secondaryColor.copy(alpha = 0.22f)
+                      )
+                  )
+              } else {
+                  Brush.verticalGradient(
+                      listOf(
+                          vm.brand.primaryColor.copy(alpha = 0.18f),
+                          Color(0xFFF1F5F9),
+                          vm.brand.secondaryColor.copy(alpha = 0.20f)
+                      )
+                  )
+              }
+              val textColor = if (vm.darkMode) Color.White else Color(0xFF0F172A)
+              val mutedColor = if (vm.darkMode) Color(0xFFCBD5E1) else Color(0xFF475569)
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(bgBrush)
+              ) {
+                  Column(modifier = Modifier.fillMaxSize()) {
+                      Row(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .background(Color.Black.copy(alpha = 0.35f))
+                              .clickable { showControlCenter = !showControlCenter }
+                              .padding(horizontal = 16.dp, vertical = 8.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.SpaceBetween
+                      ) {
+                          Text(
+                              text = "${currentTimeLabel()}  •  ${vm.brand.osName} VM",
+                              color = Color.White,
+                              fontSize = 12.sp,
+                              fontWeight = FontWeight.SemiBold
+                          )
+                          Row(
+                              horizontalArrangement = Arrangement.spacedBy(6.dp),
+                              verticalAlignment = Alignment.CenterVertically
+                          ) {
+                              if (wifiOn) Icon(Icons.Rounded.Wifi, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                              Icon(Icons.Rounded.SignalCellularAlt, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                              Icon(Icons.Rounded.BatteryChargingFull, null, tint = Color(0xFF86EFAC), modifier = Modifier.size(16.dp))
+                              Text("96%", color = Color.White, fontSize = 11.sp)
+                          }
+                      }
+
+                      Box(modifier = Modifier.weight(1f)) {
+                          when (subScreen) {
+                              VirtualSubScreen.HOME -> {
+                                  val launcherApps = listOf(
+                                      Triple("Cài đặt", Icons.Rounded.Settings, VirtualSubScreen.SETTINGS),
+                                      Triple("Ghi chú VM", Icons.Rounded.Description, VirtualSubScreen.NOTES),
+                                      Triple("Gói ROM", Icons.Rounded.Info, VirtualSubScreen.ROM_INFO),
+                                      Triple("Control", Icons.Rounded.Speed, null),
+                                      Triple("Giao diện", Icons.Rounded.DarkMode, null),
+                                      Triple("Thoát VM", Icons.Rounded.PowerSettingsNew, null)
+                                  )
+                                  Column(
+                                      modifier = Modifier
+                                          .fillMaxSize()
+                                          .padding(20.dp)
+                                  ) {
+                                      Spacer(Modifier.height(16.dp))
+                                      Surface(
+                                          shape = RoundedCornerShape(24.dp),
+                                          color = Color.Black.copy(alpha = if (vm.darkMode) 0.30f else 0.08f),
+                                          modifier = Modifier.fillMaxWidth()
+                                      ) {
+                                          Column(modifier = Modifier.padding(20.dp)) {
+                                              Text(
+                                                  text = currentTimeLabel(),
+                                                  fontSize = 42.sp,
+                                                  fontWeight = FontWeight.Bold,
+                                                  color = textColor
+                                              )
+                                              Text(
+                                                  text = "${vm.name} • ${vm.androidVersion}",
+                                                  fontSize = 13.sp,
+                                                  color = vm.brand.primaryColor,
+                                                  fontWeight = FontWeight.Medium
+                                              )
+                                              Spacer(Modifier.height(6.dp))
+                                              Text(
+                                                  text = "Nhấn thanh trạng thái ở trên để mở ${vm.brand.osName} Control Center",
+                                                  fontSize = 11.sp,
+                                                  color = mutedColor
+                                              )
+                                          }
+                                      }
+
+                                      Spacer(Modifier.height(28.dp))
+                                      LazyVerticalGrid(
+                                          columns = GridCells.Fixed(3),
+                                          horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                          verticalArrangement = Arrangement.spacedBy(18.dp),
+                                          modifier = Modifier.weight(1f)
+                                      ) {
+                                          items(launcherApps) { (label, icon, target) ->
+                                              Column(
+                                                  horizontalAlignment = Alignment.CenterHorizontally,
+                                                  modifier = Modifier.clickable {
+                                                      when (label) {
+                                                          "Control" -> showControlCenter = true
+                                                          "Giao diện" -> onUpdateVm(vm.copy(darkMode = !vm.darkMode))
+                                                          "Thoát VM" -> onExit()
+                                                          else -> if (target != null) subScreen = target
+                                                      }
+                                                  }
+                                              ) {
+                                                  Box(
+                                                      modifier = Modifier
+                                                          .size(58.dp)
+                                                          .clip(
+                                                              RoundedCornerShape(
+                                                                  when (vm.brand) {
+                                                                      RomBrand.SAMSUNG -> 20.dp
+                                                                      RomBrand.PIXEL -> 29.dp
+                                                                      else -> 16.dp
+                                                                  }
+                                                              )
+                                                          )
+                                                          .background(
+                                                              Brush.linearGradient(
+                                                                  listOf(vm.brand.primaryColor, vm.brand.secondaryColor)
+                                                              )
+                                                          ),
+                                                      contentAlignment = Alignment.Center
+                                                  ) {
+                                                      Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(28.dp))
+                                                  }
+                                                  Spacer(Modifier.height(6.dp))
+                                                  Text(label, fontSize = 12.sp, color = textColor, fontWeight = FontWeight.Medium)
+                                              }
+                                          }
+                                      }
+
+                                      Surface(
+                                          shape = RoundedCornerShape(24.dp),
+                                          color = Color.Black.copy(alpha = 0.28f),
+                                          modifier = Modifier.fillMaxWidth()
+                                      ) {
+                                          Row(
+                                              modifier = Modifier
+                                                  .fillMaxWidth()
+                                                  .padding(vertical = 12.dp),
+                                              horizontalArrangement = Arrangement.SpaceEvenly
+                                          ) {
+                                              listOf(
+                                                  Icons.Rounded.Call,
+                                                  Icons.Rounded.Message,
+                                                  Icons.Rounded.Language,
+                                                  Icons.Rounded.CameraAlt
+                                              ).forEach { dockIcon ->
+                                                  Box(
+                                                      modifier = Modifier
+                                                          .size(44.dp)
+                                                          .clip(CircleShape)
+                                                          .background(Color.White.copy(alpha = 0.16f)),
+                                                      contentAlignment = Alignment.Center
+                                                  ) {
+                                                      Icon(dockIcon, null, tint = Color.White)
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+
+                              VirtualSubScreen.SETTINGS -> {
+                                  Column(
+                                      modifier = Modifier
+                                          .fillMaxSize()
+                                          .verticalScroll(rememberScrollState())
+                                          .padding(16.dp),
+                                      verticalArrangement = Arrangement.spacedBy(12.dp)
+                                  ) {
+                                      Row(verticalAlignment = Alignment.CenterVertically) {
+                                          IconButton(onClick = { subScreen = VirtualSubScreen.HOME }) {
+                                              Icon(Icons.Rounded.ArrowBack, null, tint = textColor)
+                                          }
+                                          Text(
+                                              text = "Giới thiệu thiết bị (${vm.brand.osName})",
+                                              fontWeight = FontWeight.Bold,
+                                              fontSize = 18.sp,
+                                              color = textColor
+                                          )
+                                      }
+                                      Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26))) {
+                                          Column(modifier = Modifier.padding(16.dp)) {
+                                              InfoRow("Tên máy ảo", vm.name)
+                                              InfoRow("Hệ giao diện", vm.brand.displayName)
+                                              InfoRow("Phiên bản", vm.androidVersion)
+                                              InfoRow("RAM hồ sơ", "${vm.ramGb} GB")
+                                              InfoRow("Bộ nhớ hồ sơ", "${vm.storageGb} GB")
+                                              InfoRow("Tệp ROM gắn", vm.romFileName)
+                                              InfoRow("Tác giả nền tảng", "Trần Phạm Thành")
+                                              HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFF2B3445))
+                                              Row(
+                                                  modifier = Modifier.fillMaxWidth(),
+                                                  verticalAlignment = Alignment.CenterVertically,
+                                                  horizontalArrangement = Arrangement.SpaceBetween
+                                              ) {
+                                                  Text("Chế độ tối (riêng máy ảo này)", color = Color.White, fontSize = 13.sp)
+                                                  Switch(
+                                                      checked = vm.darkMode,
+                                                      onCheckedChange = { onUpdateVm(vm.copy(darkMode = it)) }
+                                                  )
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+
+                              VirtualSubScreen.NOTES -> {
+                                  val context = LocalContext.current
+                                  var draftNote by remember(vm.id) { mutableStateOf(vm.notes) }
+                                  Column(
+                                      modifier = Modifier
+                                          .fillMaxSize()
+                                          .padding(16.dp),
+                                      verticalArrangement = Arrangement.spacedBy(12.dp)
+                                  ) {
+                                      Row(verticalAlignment = Alignment.CenterVertically) {
+                                          IconButton(onClick = { subScreen = VirtualSubScreen.HOME }) {
+                                              Icon(Icons.Rounded.ArrowBack, null, tint = textColor)
+                                          }
+                                          Text(
+                                              text = "Ghi chú cô lập • ${vm.name}",
+                                              fontWeight = FontWeight.Bold,
+                                              fontSize = 16.sp,
+                                              color = textColor
+                                          )
+                                      }
+                                      OutlinedTextField(
+                                          value = draftNote,
+                                          onValueChange = { draftNote = it },
+                                          label = { Text("Dữ liệu lưu riêng trong máy ảo này") },
+                                          modifier = Modifier
+                                              .fillMaxWidth()
+                                              .weight(1f)
+                                      )
+                                      Button(
+                                          onClick = {
+                                              onUpdateVm(vm.copy(notes = draftNote))
+                                              Toast.makeText(context, "Đã lưu ghi chú riêng cho ${vm.name}", Toast.LENGTH_SHORT).show()
+                                          },
+                                          modifier = Modifier.fillMaxWidth(),
+                                          colors = ButtonDefaults.buttonColors(containerColor = vm.brand.primaryColor)
+                                      ) {
+                                          Text("Lưu ghi chú VM")
+                                      }
+                                  }
+                              }
+
+                              VirtualSubScreen.ROM_INFO -> {
+                                  Column(
+                                      modifier = Modifier
+                                          .fillMaxSize()
+                                          .verticalScroll(rememberScrollState())
+                                          .padding(16.dp),
+                                      verticalArrangement = Arrangement.spacedBy(12.dp)
+                                  ) {
+                                      Row(verticalAlignment = Alignment.CenterVertically) {
+                                          IconButton(onClick = { subScreen = VirtualSubScreen.HOME }) {
+                                              Icon(Icons.Rounded.ArrowBack, null, tint = textColor)
+                                          }
+                                          Text(
+                                              text = "Thông tin gói ROM",
+                                              fontWeight = FontWeight.Bold,
+                                              fontSize = 18.sp,
+                                              color = textColor
+                                          )
+                                      }
+                                      Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF171C26))) {
+                                          Column(modifier = Modifier.padding(16.dp)) {
+                                              InfoRow("Tên tệp", vm.romFileName)
+                                              InfoRow("Dung lượng", vm.romSizeText)
+                                              InfoRow("Định dạng", vm.romFormat)
+                                              InfoRow("Mã SHA-256 (16MB)", vm.romHashPreview)
+                                              Spacer(Modifier.height(10.dp))
+                                              Text(
+                                                  text = vm.compatibilityNote.ifEmpty { "Hồ sơ mô phỏng giao diện cục bộ." },
+                                                  fontSize = 12.sp,
+                                                  color = Color(0xFFCBD5E1),
+                                                  lineHeight = 17.sp
+                                              )
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+
+                      Row(
+                          modifier = Modifier
+                              .fillMaxWidth()
+                              .background(Color.Black.copy(alpha = 0.45f))
+                              .padding(vertical = 10.dp),
+                          horizontalArrangement = Arrangement.SpaceEvenly
+                      ) {
+                          IconButton(onClick = {
+                              if (showControlCenter) showControlCenter = false
+                              else if (subScreen != VirtualSubScreen.HOME) subScreen = VirtualSubScreen.HOME
+                              else onExit()
+                          }) {
+                              Icon(Icons.Rounded.ArrowBack, "Quay lại", tint = Color.White)
+                          }
+                          IconButton(onClick = {
+                              showControlCenter = false
+                              subScreen = VirtualSubScreen.HOME
+                          }) {
+                              Icon(Icons.Rounded.Home, "Trang chủ VM", tint = Color.White)
+                          }
+                          IconButton(onClick = onExit) {
+                              Icon(Icons.Rounded.PowerSettingsNew, "Tắt máy ảo", tint = Color(0xFFFCA5A5))
+                          }
+                      }
+                  }
+
+                  AnimatedVisibility(visible = showControlCenter) {
+                      Box(
+                          modifier = Modifier
+                              .fillMaxSize()
+                              .background(Color.Black.copy(alpha = 0.72f))
+                              .clickable { showControlCenter = false }
+                              .padding(20.dp)
+                      ) {
+                          Card(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(top = 28.dp)
+                                  .clickable(enabled = false) {},
+                              shape = RoundedCornerShape(24.dp),
+                              colors = CardDefaults.cardColors(containerColor = Color(0xFF192130))
+                          ) {
+                              Column(modifier = Modifier.padding(18.dp)) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween,
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          text = "${vm.brand.osName} Control Center",
+                                          color = Color.White,
+                                          fontWeight = FontWeight.Bold,
+                                          fontSize = 15.sp
+                                      )
+                                      IconButton(onClick = { showControlCenter = false }) {
+                                          Icon(Icons.Rounded.Close, null, tint = Color.White)
+                                      }
+                                  }
+                                  Spacer(Modifier.height(10.dp))
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween
+                                  ) {
+                                      QuickTile("Wi-Fi", Icons.Rounded.Wifi, wifiOn, vm.brand.primaryColor) { wifiOn = !wifiOn }
+                                      QuickTile("BT", Icons.Rounded.Bluetooth, btOn, vm.brand.secondaryColor) { btOn = !btOn }
+                                      QuickTile("Máy bay", Icons.Rounded.AirplanemodeActive, airplaneOn, Color(0xFFF59E0B)) { airplaneOn = !airplaneOn }
+                                      QuickTile("Đèn", Icons.Rounded.FlashlightOn, flashOn, Color(0xFF22C55E)) { flashOn = !flashOn }
+                                  }
+                                  Spacer(Modifier.height(12.dp))
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Icon(Icons.Rounded.BrightnessHigh, null, tint = Color.White)
+                                      Spacer(Modifier.width(8.dp))
+                                      Slider(value = brightness, onValueChange = { brightness = it }, modifier = Modifier.weight(1f))
+                                  }
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Icon(Icons.Rounded.VolumeUp, null, tint = Color.White)
+                                      Spacer(Modifier.width(8.dp))
+                                      Slider(value = volume, onValueChange = { volume = it }, modifier = Modifier.weight(1f))
+                                  }
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth(),
+                                      horizontalArrangement = Arrangement.SpaceBetween,
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      QuickTile("Vị trí", Icons.Rounded.LocationOn, locOn, vm.brand.primaryColor) { locOn = !locOn }
+                                      OutlinedButton(onClick = {
+                                          showControlCenter = false
+                                          onExit()
+                                      }) {
+                                          Icon(Icons.Rounded.PowerSettingsNew, null, modifier = Modifier.size(16.dp))
+                                          Spacer(Modifier.width(6.dp))
+                                          Text("Thoát máy ảo")
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun QuickTile(
+              label: String,
+              icon: ImageVector,
+              active: Boolean,
+              accent: Color,
+              onClick: () -> Unit
+          ) {
+              Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  modifier = Modifier.clickable { onClick() }
+              ) {
+                  Box(
+                      modifier = Modifier
+                          .size(50.dp)
+                          .clip(CircleShape)
+                          .background(if (active) accent else Color(0xFF2D3748)),
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Icon(icon, contentDescription = label, tint = Color.White)
+                  }
+                  Spacer(Modifier.height(4.dp))
+                  Text(label, fontSize = 11.sp, color = Color(0xFFE2E8F0))
+              }
+          }
+          MAIN_KT_EOF
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 34
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Setup Gradle 8.4
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MultiROM-VM-APK
+          path: app/build/outputs/apk/debug/app-debug.apk

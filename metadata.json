@@ -1,0 +1,6 @@
+{
+  "name": "MultiROM VM",
+  "description": "Trình quản lý máy ảo ROM Android, phân tích gói ROM và mô phỏng giao diện HyperOS, ColorOS, One UI, Pixel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
